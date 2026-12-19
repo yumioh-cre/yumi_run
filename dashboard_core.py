@@ -48,6 +48,27 @@ def cli(*args):
     if result.returncode: raise ValueError("Garmin 데이터를 가져오지 못했습니다. 개인 API 키와 연결 상태를 확인해 주세요.")
     return json.loads(result.stdout)
 
+def training_fields(row):
+    """Keep only numeric training fields supplied by Garmin."""
+    fields = {
+        "load": ("activityTrainingLoad",),
+        "aerobic": ("aerobicTrainingEffect",),
+        "anaerobic": ("anaerobicTrainingEffect",),
+        "threshold_hr": ("lactateThresholdHeartRate", "lactateThresholdBpm"),
+        "threshold_speed": ("lactateThresholdSpeed",),
+        "elevation": ("elevationGain",),
+        "avg_hr": ("averageHR",),
+        "power": ("avgPower",),
+    }
+    result = {}
+    for target, keys in fields.items():
+        for key in keys:
+            value = row.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+                result[target] = value
+                break
+    return result
+
 def sync():
     with LOCK:
         end = date.today()
@@ -63,10 +84,29 @@ def sync():
                 kind = classify(key.lower())
                 day = (a.get("startTimeLocal") or "")[:10]
                 if kind and day:
-                    activities.append(dict(id=a.get("activityId"), date=day, type=kind, km=round((a.get("distance") or 0)/1000, 3), minutes=round((a.get("duration") or 0)/60, 1), name=a.get("activityName") or kind))
+                    activity = dict(id=a.get("activityId"), date=day, type=kind, km=round((a.get("distance") or 0)/1000, 3), minutes=round((a.get("duration") or 0)/60, 1), name=a.get("activityName") or kind)
+                    activity.update(training_fields(a))
+                    activities.append(activity)
             if len(rows) < 100: break
             offset += len(rows)
             if offset >= 10000: raise ValueError("활동 조회 한도를 초과했습니다.")
+        # Some fields are returned only in activity details. Limit extra calls.
+        recent = sorted(activities, key=lambda a: a["date"], reverse=True)
+        detail_count = 0
+        for activity in recent:
+            if activity["date"] < (end-timedelta(days=27)).isoformat() or detail_count >= 12:
+                break
+            if not activity.get("id") or all(k in activity for k in ("load", "aerobic", "anaerobic")):
+                continue
+            detail_count += 1
+            try:
+                detail = cli("activity", str(activity["id"]))
+                if isinstance(detail, dict):
+                    summary = detail.get("summaryDTO") or {}
+                    activity.update(training_fields(detail))
+                    if isinstance(summary, dict): activity.update(training_fields(summary))
+            except (ValueError, OSError, subprocess.SubprocessError):
+                pass
         raw = cli("vo2-max", "--start-date", start.isoformat(), "--end-date", end.isoformat())
         metrics = []
         def collect(node, inherited_day=None):
@@ -92,7 +132,27 @@ def sync():
                         wellness["steps"] = item["totalSteps"]
         except (ValueError, OSError, subprocess.SubprocessError):
             pass
-        save("garmin.json", dict(activities=activities, metrics=metrics, wellness=wellness, source="garmin", synced=__import__("datetime").datetime.now().isoformat(timespec="minutes")))
+        recovery = {}
+        since = (end-timedelta(days=27)).isoformat()
+        recovery_commands = (("hrv-summaries", "hrv"), ("sleep-summaries", "sleep")) if os.environ.get("PUBLISH_RECOVERY_METRICS") == "true" else ()
+        for command, key in recovery_commands:
+            try:
+                response = cli(command, "--start-date", since, "--end-date", end.isoformat())
+                if isinstance(response, list):
+                    rows = []
+                    for item in response:
+                        if not isinstance(item, dict): continue
+                        summary = item.get("hrvSummary") or item.get("dailySleepDTO") or item
+                        if not isinstance(summary, dict): continue
+                        day = item.get("calendarDate") or summary.get("calendarDate")
+                        if not day: continue
+                        value = (summary.get("lastNightAvg") or summary.get("weeklyAvg")) if key == "hrv" else summary.get("sleepTimeSeconds")
+                        if isinstance(value, (int, float)) and value > 0:
+                            rows.append({"date": str(day)[:10], "value": round(value / 3600, 2) if key == "sleep" else value})
+                    recovery[key] = rows
+            except (ValueError, OSError, subprocess.SubprocessError):
+                pass
+        save("garmin.json", dict(activities=activities, metrics=metrics, wellness=wellness, recovery=recovery, source="garmin", synced=__import__("datetime").datetime.now().isoformat(timespec="minutes")))
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
