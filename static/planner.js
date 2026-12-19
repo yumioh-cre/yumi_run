@@ -155,6 +155,11 @@ function renderPlan(){
  '<select aria-label="종목" data-sport="'+i+'">'+types.map(t=>'<option '+(p.sport===t?'selected':'')+'>'+t+'</option>').join('')+'</select>'+
  '<input aria-label="시간 분" type="number" min="0" max="600" data-minutes="'+i+'" value="'+p.minutes+'"></div>'+
  '<details class="session-detail"><summary>세션 구성 보기</summary><p id="detail'+i+'">'+esc(sessionDetail(p))+'</p></details>').join('')+'</div>';
+ $('planOutput').insertAdjacentHTML('afterbegin','<div class="plan-export"><button id="importCalendar" class="textbtn">대시보드 달력에 반영</button><button id="exportIcs" class="textbtn">캘린더 파일 (.ics)</button><button id="exportXlsx" class="textbtn">엑셀 (.xlsx)</button><button id="clearCalendarPlan" class="textbtn">달력 계획 제거</button></div>');
+ $('importCalendar').onclick=importCalendarPlan;
+ $('clearCalendarPlan').onclick=clearCalendarPlan;
+ $('exportIcs').onclick=()=>exportPlan('ics');
+ $('exportXlsx').onclick=()=>exportPlan('xlsx');
  document.querySelectorAll('[data-phase]').forEach(el=>el.onclick=()=>{activeWeek=Number(el.dataset.phase);renderPlan()});
  $('weekPrev').onclick=()=>{activeWeek--;renderPlan()};
  $('weekNext').onclick=()=>{activeWeek++;renderPlan()};
@@ -179,3 +184,119 @@ try{
   renderPlan();$('savePlan').hidden=false;
  }
 }catch{}
+
+// Calendar plans remain in this browser and never replace Garmin activities.
+let calendarPlan=null;
+try{calendarPlan=JSON.parse(localStorage.getItem('stride-calendar-plan')||'null')}catch{}
+function getPlannedForDate(day){
+ if(!calendarPlan?.config)return null;
+ const c=calendarPlan.config, gap=dateGap(day,c.start);
+ if(!Number.isFinite(gap)||gap<0||(c.raceDate&&day>c.raceDate))return null;
+ const w=Math.floor(gap/7);
+ if(w>=weekCount(c))return null;
+ // Build with the imported overrides, independent of the editor's current plan.
+ const previous=overrides;
+ try{
+  overrides=calendarPlan.overrides||{};
+  return buildWeek(c,w).find(p=>p.date===day&&p.kind!=='휴식')||null;
+ }finally{overrides=previous}
+}
+function importCalendarPlan(){
+ if(!planConfig)return;
+ const next={config:planConfig,overrides};
+ try{
+  localStorage.setItem('stride-calendar-plan',JSON.stringify(next));
+  calendarPlan=next;
+  calendarDate=new Date(planConfig.start+'T12:00:00');calendarDate.setDate(1);
+  navigate('overview');renderCalendar();toast('이 브라우저의 운동 달력에 계획을 반영했습니다.');
+ }catch{toast('달력 계획을 저장하지 못했습니다.')}
+}
+function clearCalendarPlan(){
+ try{localStorage.removeItem('stride-calendar-plan');calendarPlan=null;renderCalendar();toast('달력의 계획 표시를 제거했습니다.')}catch{toast('달력 계획을 제거하지 못했습니다.')}
+}
+function exportRows(){
+ if(!planConfig)return [];
+ const count=weekCount(planConfig);
+ if(count>523)throw Error('파일 내보내기는 10년 이내 계획을 지원합니다.');
+ const rows=[];
+ for(let w=0;w<count;w++){
+  for(const p of buildWeek(planConfig,w))rows.push({...p,week:w+1,phase:phaseFor(planConfig,w).name,detail:sessionDetail(p)});
+ }
+ return rows;
+}
+function downloadFile(bytes,mime,name){
+ const url=URL.createObjectURL(new Blob([bytes],{type:mime}));
+ const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+const utf8=new TextEncoder();
+function icsEscape(s){return String(s??'').replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/;/g,'\\;').replace(/,/g,'\\,')}
+function foldIcs(line){
+ const parts=[];let part='',size=0;
+ for(const ch of line){
+  const n=utf8.encode(ch).length;
+  if(size+n>75){parts.push(part);part=' ';size=1}
+  part+=ch;size+=n;
+ }
+ parts.push(part);return parts.join('\r\n');
+}
+function makeIcs(rows){
+ const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'');
+ const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Stride//Training Plan//KO','CALSCALE:GREGORIAN'];
+ for(const p of rows.filter(p=>p.kind!=='휴식')){
+  const day=p.date.replace(/-/g,''),end=shiftFrom(p.date,1).replace(/-/g,'');
+  lines.push('BEGIN:VEVENT','UID:stride-'+planConfig.start+'-'+day+'@stride.local','DTSTAMP:'+stamp,
+   'DTSTART;VALUE=DATE:'+day,'DTEND;VALUE=DATE:'+end,
+   'SUMMARY:'+icsEscape(p.sport+' · '+p.kind),
+   'DESCRIPTION:'+icsEscape(p.phase+' · '+p.minutes+'분\n'+p.detail),
+   'END:VEVENT');
+ }
+ lines.push('END:VCALENDAR');return lines.map(foldIcs).join('\r\n')+'\r\n';
+}
+function xmlText(s){return String(s??'').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+function zipStored(files){
+ const chunks=[],central=[];let offset=0,centralSize=0;
+ const crc32=bytes=>{
+  let crc=0xffffffff;
+  for(const byte of bytes){crc^=byte;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)}
+  return (crc^0xffffffff)>>>0;
+ };
+ const header=(length,fields)=>{
+  const bytes=new Uint8Array(length),v=new DataView(bytes.buffer);
+  for(const [pos,value,width] of fields){if(width===2)v.setUint16(pos,value,true);else v.setUint32(pos,value,true)}
+  return bytes;
+ };
+ for(const [name,content] of Object.entries(files)){
+  const n=utf8.encode(name),b=utf8.encode(content),crc=crc32(b);
+  const local=header(30,[[0,0x04034b50,4],[4,20,2],[6,0x800,2],[12,33,2],[14,crc,4],[18,b.length,4],[22,b.length,4],[26,n.length,2]]);
+  const dir=header(46,[[0,0x02014b50,4],[4,20,2],[6,20,2],[8,0x800,2],[14,33,2],[16,crc,4],[20,b.length,4],[24,b.length,4],[28,n.length,2],[42,offset,4]]);
+  chunks.push(local,n,b);central.push(dir,n);offset+=local.length+n.length+b.length;centralSize+=dir.length+n.length;
+ }
+ const count=Object.keys(files).length;
+ const end=header(22,[[0,0x06054b50,4],[8,count,2],[10,count,2],[12,centralSize,4],[16,offset,4]]);
+ return new Blob([...chunks,...central,end],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+function makeXlsx(rows){
+ const table=[['주차','날짜','훈련 단계','종목','훈련 종류','시간(분)','세션 구성'],
+  ...rows.map(p=>[p.week,p.date,p.phase,p.sport,p.kind,p.minutes,p.detail])];
+ const sheet=table.map((row,i)=>'<row r="'+(i+1)+'">'+row.map((v,j)=>{
+  const ref=String.fromCharCode(65+j)+(i+1);
+  return typeof v==='number'?'<c r="'+ref+'"><v>'+v+'</v></c>':'<c r="'+ref+'" t="inlineStr"><is><t xml:space="preserve">'+xmlText(v)+'</t></is></c>';
+ }).join('')+'</row>').join('');
+ const files={
+  '[Content_Types].xml':'<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+  '_rels/.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+  'xl/workbook.xml':'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="훈련 계획" sheetId="1" r:id="rId1"/></sheets></workbook>',
+  'xl/_rels/workbook.xml.rels':'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+  'xl/worksheets/sheet1.xml':'<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="6" width="18" customWidth="1"/><col min="7" max="7" width="75" customWidth="1"/></cols><sheetData>'+sheet+'</sheetData></worksheet>'
+ };
+ return zipStored(files);
+}
+function exportPlan(format){
+ try{
+  const rows=exportRows();if(!rows.length)return;
+  if(format==='ics')downloadFile(makeIcs(rows),'text/calendar;charset=utf-8','stride-training.ics');
+  else downloadFile(makeXlsx(rows),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','stride-training.xlsx');
+  toast('훈련 계획 파일을 만들었습니다.');
+ }catch(e){toast(e.message||'파일을 만들지 못했습니다.')}
+}

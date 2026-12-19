@@ -97,10 +97,12 @@ function renderCalendar(){
    const km=Number(Number(a.km).toFixed(2)).toString();
    return `<div class="cal-activity cal-type-${j}" title="${esc(a.type)} · ${km} km">${codes[j]} ${km}K</div>`;
   }).join('');
-  cells+=`<div class="cal-cell ${key===today()?'is-today':''}"><span class="cal-day">${day}</span>${items}</div>`;
+  const planned=typeof getPlannedForDate==='function'?getPlannedForDate(key):null;
+  const plannedHTML=planned?`<div class="cal-activity planned-entry" title="${esc(planned.sport)} · ${planned.minutes}분">계획 · ${esc(planned.kind)}</div>`:'';
+  cells+=`<div class="cal-cell ${key===today()?'is-today':''}"><span class="cal-day">${day}</span>${items}${plannedHTML}</div>`;
  }
  $('calendar').innerHTML=`<div class="calendar-grid">${headers}${cells}</div>`;
- $('nextMonth').disabled=y*12+m>=new Date().getFullYear()*12+new Date().getMonth();
+ $('nextMonth').disabled=false;
 }
 function moveMonth(n){calendarDate=new Date(calendarDate.getFullYear(),calendarDate.getMonth()+n,1);renderCalendar()}
 $('prevMonth').onclick=()=>moveMonth(-1);
