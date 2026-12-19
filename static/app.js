@@ -10,12 +10,12 @@ const fmt=n=>Number(n||0).toLocaleString('ko-KR',{maximumFractionDigits:1});
 let data={activities:[],metrics:[],races:[]},period='month',view='overview';
 let calendarDate=new Date(new Date().getFullYear(),new Date().getMonth(),1);
 function toast(s){$('toast').textContent=s;$('toast').style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').style.display='none',4500)}
-async function load(){data=await (await fetch('/api/dashboard')).json();render()}
+async function load(){const response=await fetch('/api/dashboard');const result=await response.json();if(!response.ok)throw Error(result.error||'기록을 불러오지 못했습니다.');data=result;render()}
 function navigate(v){view=v;['overview','activities','races','analysis','planner'].forEach(k=>$(k).hidden=k!==v);document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.view===v));$('crumb').textContent={overview:'OVERVIEW',activities:'ACTIVITIES',races:'RACES',analysis:'ANALYSIS',planner:'PLANNER'}[v];render()}
 document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>navigate(b.dataset.view));
 $('all').onclick=()=>navigate('activities');
 function render(){
- $('source').textContent=data.source==='demo'?'● 예시 데이터':'● Garmin 연결 데이터';
+ $('source').textContent=(data.source==='demo'?'● 예시 데이터':'● Garmin 연결 데이터')+(data.storage==='postgres'?' · DB 저장':' · 임시 저장');
  const month=today().slice(0,7);
  $('metrics').innerHTML=types.map((t,i)=>{
  const a=data.activities.filter(x=>x.type===t&&x.date.startsWith(month));
@@ -77,7 +77,7 @@ $('add').onclick=openDialog;$('add2').onclick=openDialog;$('cancel').onclick=()=
 async function saveRaces(list){let r=await fetch('/api/races',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(list)});let j=await r.json();if(!r.ok){toast(j.error);return false}await load();return true}
 $('raceForm').onsubmit=async e=>{e.preventDefault();let r=Object.fromEntries(new FormData(e.target));if(await saveRaces([...data.races,r])){$('dialog').close();toast('대회를 등록했습니다.')}};
 $('sync').onclick=async()=>{let b=$('sync');b.disabled=true;b.textContent='동기화 중…';try{let r=await fetch('/api/sync',{method:'POST'});let j=await r.json();if(!r.ok)throw Error(j.error);await load();toast('Garmin 동기화를 완료했습니다.')}catch(e){toast(e.message)}finally{b.disabled=false;b.textContent='↻   Garmin 동기화'}};
-load().catch(()=>toast('대시보드를 불러오지 못했습니다.'));
+load().catch(e=>toast(e.message||'대시보드를 불러오지 못했습니다.'));
 
 function renderCalendar(){
  const codes=['R','T','S','C'];
