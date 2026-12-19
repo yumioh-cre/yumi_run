@@ -4,6 +4,7 @@ from time import monotonic
 from threading import Lock
 import subprocess
 import json
+import os
 from flask import Flask, jsonify, send_from_directory, request
 import dashboard_core as core
 
@@ -16,9 +17,11 @@ initial = json.loads((ROOT / "initial-dashboard.json").read_text())
 
 def snapshot():
     data = core.read("garmin.json", initial)
+    if os.environ.get("PUBLISH_RECOVERY_METRICS") != "true":
+        data.pop("recovery", None)
     data["races"] = core.read("races.json", initial.get("races", []))
     data["activities"] = [
-        {k: a[k] for k in ("date", "type", "km", "minutes") if k in a}
+        {k: a[k] for k in ("date", "type", "km", "minutes", "load", "aerobic", "anaerobic", "threshold_hr", "threshold_speed", "elevation", "avg_hr", "power") if k in a}
         for a in data.get("activities", [])
     ]
     return data
