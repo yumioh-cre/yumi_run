@@ -5,6 +5,7 @@ from threading import Lock
 import subprocess
 import json
 import os
+import psycopg
 from flask import Flask, jsonify, send_from_directory, request
 import dashboard_core as core
 
@@ -16,7 +17,8 @@ last_refresh = 0.0
 initial = json.loads((ROOT / "initial-dashboard.json").read_text())
 
 def snapshot():
-    data = core.read("garmin.json", initial)
+    data = core.read("garmin.json", initial).copy()
+    data["storage"] = "postgres" if core.DATABASE_URL else "temporary"
     if os.environ.get("PUBLISH_RECOVERY_METRICS") != "true":
         data.pop("recovery", None)
     data["races"] = core.read("races.json", initial.get("races", []))
@@ -25,6 +27,10 @@ def snapshot():
         for a in data.get("activities", [])
     ]
     return data
+
+@app.errorhandler(psycopg.Error)
+def database_error(error):
+    return jsonify(error="데이터베이스에 연결하지 못했습니다. Render의 DATABASE_URL과 Neon 상태를 확인해 주세요."), 503
 
 @app.get("/")
 def home():
@@ -49,7 +55,7 @@ def synchronize():
         core.sync()
         last_refresh = monotonic()
         return jsonify(ok=True)
-    except (ValueError, OSError, subprocess.SubprocessError):
+    except (ValueError, OSError, subprocess.SubprocessError, psycopg.Error):
         return jsonify(error="Garmin 동기화에 실패했습니다. Render 로그와 API 연결을 확인해 주세요."), 502
     finally:
         refresh_lock.release()

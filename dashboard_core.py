@@ -9,13 +9,51 @@ DATA.mkdir(parents=True, exist_ok=True)
 LOCK = threading.Lock()
 TYPES = ["달리기", "트레일러닝", "수영", "사이클"]
 
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+_schema_lock = threading.Lock()
+_schema_ready = False
+
+def database_connection():
+    import psycopg
+    global _schema_ready
+    connection = psycopg.connect(DATABASE_URL, connect_timeout=15)
+    try:
+        if not _schema_ready:
+            with _schema_lock:
+                if not _schema_ready:
+                    with connection.cursor() as cursor:
+                        cursor.execute("""CREATE TABLE IF NOT EXISTS stride_snapshots (
+                            name text PRIMARY KEY, payload jsonb NOT NULL,
+                            updated_at timestamptz NOT NULL DEFAULT now()
+                        )""")
+                    connection.commit()
+                    _schema_ready = True
+        return connection
+    except Exception:
+        connection.close()
+        raise
+
 def read(name, default):
+    if DATABASE_URL:
+        with database_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT payload FROM stride_snapshots WHERE name = %s", (name,))
+                row = cursor.fetchone()
+                return row[0] if row else default
     try:
         return json.loads((DATA / name).read_text())
     except (OSError, ValueError):
         return default
 
 def save(name, value):
+    if DATABASE_URL:
+        from psycopg.types.json import Jsonb
+        with database_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("""INSERT INTO stride_snapshots (name, payload)
+                    VALUES (%s, %s) ON CONFLICT (name) DO UPDATE
+                    SET payload = EXCLUDED.payload, updated_at = now()""", (name, Jsonb(value)))
+        return
     temp = DATA / (name + ".tmp")
     temp.write_text(json.dumps(value, ensure_ascii=False))
     temp.replace(DATA / name)
