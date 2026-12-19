@@ -1,14 +1,16 @@
 from pathlib import Path
+from datetime import date
 from time import monotonic
 from threading import Lock
 import subprocess
 import json
-from flask import Flask, jsonify, send_from_directory
+from flask import Flask, jsonify, send_from_directory, request
 import dashboard_core as core
 
 ROOT = Path(__file__).resolve().parent
 app = Flask(__name__, static_folder=None)
 refresh_lock = Lock()
+race_lock = Lock()
 last_refresh = 0.0
 initial = json.loads((ROOT / "initial-dashboard.json").read_text())
 
@@ -48,3 +50,26 @@ def synchronize():
         return jsonify(error="Garmin 동기화에 실패했습니다. Render 로그와 API 연결을 확인해 주세요."), 502
     finally:
         refresh_lock.release()
+
+@app.post("/api/races")
+def register_races():
+    proposed = request.get_json(silent=True)
+    if not isinstance(proposed, list) or len(proposed) > 100:
+        return jsonify(error="대회 목록을 확인해 주세요."), 400
+    cleaned = []
+    try:
+        for race in proposed:
+            name = race["name"].strip()
+            day = date.fromisoformat(race["date"]).isoformat()
+            kind = race["type"]
+            if not name or len(name) > 100 or kind not in core.TYPES:
+                raise ValueError()
+            cleaned.append({"name": name, "date": day, "type": kind})
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return jsonify(error="대회 이름, 날짜, 종목을 확인해 주세요."), 400
+    with race_lock:
+        current = core.read("races.json", initial.get("races", []))
+        if cleaned[:len(current)] != current or len(cleaned) != len(current) + 1:
+            return jsonify(error="대회 목록이 변경되었습니다. 새로고침 후 다시 등록해 주세요."), 409
+        core.save("races.json", cleaned)
+    return jsonify(ok=True)
