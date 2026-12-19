@@ -46,56 +46,136 @@ function selectedRace(){
 }
 $('planRace').onchange=()=>{const r=selectedRace();if(r&&types.includes(r.type)){$('planType').value=r.type;const avg=baselineMinutes(r.type);$('planMinutes').value=avg>=20?Math.round(avg):''}};
 $('planType').onchange=()=>{const avg=baselineMinutes($('planType').value);$('planMinutes').value=avg>=20?Math.round(avg):''};
-let plan=[];
-const planKinds=['휴식','가벼운 운동','편안한 지속 운동','긴 운동','선택적 템포','대회'];
+const planKinds=['휴식','가벼운 운동','편안한 지속 운동','긴 운동','템포런','인터벌','언덕 훈련','대회 페이스런','대회'];
+let planConfig=null, overrides={}, activeWeek=0, weekPlan=[];
+const weekCount=c=>Math.max(1,Math.ceil((c.raceDate?dateGap(c.raceDate,c.start)+1:28)/7));
+const clamp=(n,lo,hi)=>Math.min(hi,Math.max(lo,n));
+function phaseFor(c,week){
+ const dayOffset=week*7;
+ const remaining=c.raceDate?dateGap(c.raceDate,c.start)-dayOffset:999;
+ if(remaining<=7)return {name:'테이퍼',factor:.45,quality:false};
+ if(remaining<=14)return {name:'테이퍼',factor:.65,quality:false};
+ if(remaining<=42)return {name:'대회 특화',factor:.9,quality:true};
+ if(week<3)return {name:'기초 지구력',factor:.85,quality:false};
+ return {name:'훈련 강화',factor:[.9,.95,1,.8][week%4],quality:true};
+}
+function phaseRanges(c){
+ const count=weekCount(c);
+ const gap=c.raceDate?dateGap(c.raceDate,c.start):null;
+ const points=[0,3,count];
+ if(gap!==null)for(const days of [42,14,7])points.push(Math.ceil((gap-days)/7));
+ const bounds=[...new Set(points.map(n=>clamp(n,0,count)))].sort((a,b)=>a-b);
+ const ranges=[];
+ for(let i=0;i<bounds.length-1;i++){
+  const start=bounds[i],end=bounds[i+1],name=phaseFor(c,start).name;
+  if(ranges.at(-1)?.name===name)ranges.at(-1).end=end;
+  else ranges.push({name,start,end});
+ }
+ return ranges;
+}
+function buildWeek(c,w){
+ const phase=phaseFor(c,w);
+ const dates=Array.from({length:7},(_,i)=>shiftFrom(c.start,w*7+i))
+  .filter(d=>!c.raceDate||d<=c.raceDate);
+ const training=dates.filter(d=>d!==c.raceDate&&c.days.includes(new Date(d+'T12:00:00').getDay()));
+ const recoveryWeek=(w+1)%4===0&&phase.name==='훈련 강화';
+ const factor=phase.factor*(c.condition==='tired'?.65:1)*(c.cautious?.8:1);
+ const budget=Math.round(c.minutes*factor);
+ const longDate=training.length>=3&&phase.name!=='테이퍼'?training.at(-1):null;
+ const qualityAllowed=c.consistent&&phase.quality&&!recoveryWeek&&c.condition==='normal'&&!c.cautious&&training.length>=3&&['달리기','트레일러닝'].includes(c.sport);
+ const qualityDate=qualityAllowed?training.find(d=>d!==longDate&&(!longDate||dateGap(longDate,d)>=2)&&training.indexOf(d)>0):null;
+ const weights=training.map(d=>d===longDate?1.5:1);
+ const total=weights.reduce((a,b)=>a+b,0);
+ return dates.map(d=>{
+  let kind='휴식', minutes=0;
+  const i=training.indexOf(d);
+  if(d===c.raceDate)kind='대회';
+  else if(i>=0){
+   minutes=Math.round(budget*weights[i]/total);
+   kind=c.condition==='tired'||c.cautious||phase.name==='테이퍼'||recoveryWeek?'가벼운 운동':d===longDate?'긴 운동':'편안한 지속 운동';
+   if(d===qualityDate&&minutes>=35){
+    const choices=phase.name==='대회 특화'
+     ? ['대회 페이스런','템포런']
+     : c.sport==='트레일러닝'?['템포런','언덕 훈련','인터벌']:['템포런','인터벌'];
+    kind=choices[Math.floor(w/2)%choices.length];
+   }
+  }
+  return Object.assign({date:d,kind,sport:c.sport,minutes},overrides[d]||{});
+ });
+}
+function shiftFrom(start,n){
+ const d=new Date(start+'T12:00:00');d.setDate(d.getDate()+n);return iso(d);
+}
+function sessionDetail(p){
+ if(p.kind==='휴식')return '회복과 휴식';
+ if(p.kind==='대회')return '목표 대회일 · 대회 전후 일정은 직접 조정하세요.';
+ const m=Number(p.minutes)||0;
+ if(m<15||p.kind==='가벼운 운동'||p.kind==='편안한 지속 운동'||p.kind==='긴 운동')
+  return m+'분 · 편안하게 대화할 수 있는 강도로 진행';
+ const warm=10,cool=5,main=m-warm-cool;
+ if(main<15)return m+'분 · 가벼운 준비 운동 후 편안하게 지속하고 마무리';
+ if(p.kind==='인터벌'||p.kind==='언덕 훈련'){
+  const work=p.kind==='언덕 훈련'?1:2,rest=2;
+  const reps=Math.min(5,Math.floor(main/(work+rest)));
+  return '준비 '+warm+'분 → '+reps+'회 반복 ('+work+'분 '+(p.kind==='언덕 훈련'?'완만한 오르막':'통제된 강도')+' + '+rest+'분 회복) → 가볍게 '+(main-reps*(work+rest))+'분 → 마무리 '+cool+'분';
+ }
+ return '준비 '+warm+'분 → '+(p.kind==='대회 페이스런'?'목표 대회 강도 참고, 무리 없는 지속':'통제된 지속 강도')+' '+main+'분 → 마무리 '+cool+'분';
+}
 $('planForm').onsubmit=e=>{
  e.preventDefault();
- const selected=[...$('planDays').querySelectorAll('input:checked')].map(x=>Number(x.value));
- const minutes=Number($('planMinutes').value), condition=$('planCondition').value;
- const race=selectedRace(), sport=$('planType').value, goal=$('planGoal').value.trim();
- if(!selected.length){toast('훈련 가능한 요일을 선택하세요.');return}
+ const days=[...$('planDays').querySelectorAll('input:checked')].map(x=>Number(x.value));
+ const minutes=Number($('planMinutes').value),condition=$('planCondition').value;
+ const race=selectedRace(),sport=$('planType').value,goal=$('planGoal').value.trim();
+ if(!days.length){toast('훈련 가능한 요일을 선택하세요.');return}
  if(condition==='pain'){
-  plan=[];$('savePlan').hidden=true;
-  $('planOutput').innerHTML='<div class="empty">통증이나 부상이 의심되면 훈련 계획을 보류하세요. 통증이 지속되거나 심하면 의료 전문가와 상담하세요.</div>';return
+  planConfig=null;weekPlan=[];$('savePlan').hidden=true;
+  $('planOutput').innerHTML='<div class="empty">통증이나 부상이 의심되면 계획 생성을 보류하세요. 통증이 지속되거나 심하면 의료 전문가와 상담하세요.</div>';return
  }
- plan=[];
- const relevant=sport==='달리기'||sport==='트레일러닝'?['달리기','트레일러닝']:[sport];
+ const relevant=['달리기','트레일러닝'].includes(sport)?['달리기','트레일러닝']:[sport];
  const history=recentActivities().filter(a=>relevant.includes(a.type));
  const consistent=Array.from({length:4},(_,i)=>history.filter(a=>a.date>=shifted(-27+i*7)&&a.date<=shifted(-21+i*7)).length).every(n=>n>=2);
- const hardRecent=history.filter(a=>a.date>=shifted(-2)&&safeNum(a.aerobic)>=4).length;
- const cautious=hardRecent>=2;
- for(let w=0;w<4;w++){
-  const dates=Array.from({length:7},(_,i)=>shifted(w*7+i));
-  const available=dates.filter(d=>selected.includes(new Date(d+'T12:00:00').getDay())&&(!race||d<race.date));
-  const remaining=race?dateGap(race.date,dates[0]):999;
-  const taper=remaining<=7?.5:remaining<=14?.75:1;
-  const budget=Math.round(minutes*(condition==='tired'?.65:cautious?.8:1)*taper);
-  const weights=available.map((_,i)=>i===available.length-1&&available.length>=3?1.5:1);
-  const sum=weights.reduce((a,b)=>a+b,0);
-  for(const d of dates){
-   const i=available.indexOf(d);
-   if(race&&d===race.date)plan.push({date:d,kind:'대회',sport,minutes:0,week:w});
-   else if(i>=0)plan.push({date:d,kind:condition==='tired'||cautious||taper<1?'가벼운 운동':i===available.length-1&&available.length>=3?'긴 운동':i===0&&available.length>=3&&consistent&&sport==='달리기'?'선택적 템포':'편안한 지속 운동',sport,minutes:Math.max(1,Math.round(budget*weights[i]/sum)),week:w});
-   else plan.push({date:d,kind:'휴식',sport,minutes:0,week:w});
-  }
- }
- const avg=baselineMinutes($('planType').value);
- $('planOutput').dataset.reason=`${goal?'목표 기록 메모 '+goal+' · ':''}최근 28일 주평균 ${fmt(avg)}분을 참고했습니다. ${condition==='tired'?'피로를 반영해 시간을 줄였습니다. ':cautious?'최근 높은 유산소 효과 기록을 고려해 시간을 줄였습니다. ':''}${race?'대회가 가까우면 시간을 줄입니다.':'대회가 없는 기본 계획입니다.'}`;
- renderPlan();$('savePlan').hidden=false;
+ const cautious=history.filter(a=>a.date>=shifted(-2)&&safeNum(a.aerobic)>=4).length>=2;
+ planConfig={start:today(),raceDate:race?.date||'',raceName:race?.name||'',sport,goal,days,minutes,condition,consistent,cautious};
+ overrides={};activeWeek=0;renderPlan();$('savePlan').hidden=false;
 };
 function renderPlan(){
- const reason=$('planOutput').dataset.reason||'저장된 계획입니다.';
+ if(!planConfig)return;
+ const c=planConfig,count=weekCount(c);
+ activeWeek=clamp(activeWeek,0,count-1);
+ const phase=phaseFor(c,activeWeek);
+ weekPlan=buildWeek(c,activeWeek);
+ const reason=c.raceDate?c.raceName+' · '+c.raceDate+'까지 '+count+'주':'4주 기본 계획';
  $('planOutput').className='';
- $('planOutput').innerHTML=`<p class="plan-note">${esc(reason)} 초안은 수정할 수 있습니다. 통증이나 과도한 피로가 있으면 운동을 중단하세요.</p>`+
- Array.from({length:4},(_,w)=>`<div class="plan-week"><h3>${w+1}주차 · ${esc(plan.find(p=>p.week===w)?.date||'')}</h3>${plan.map((p,i)=>p.week===w?`<div class="plan-row"><span>${esc(p.date.slice(5))} (${weekdays[new Date(p.date+'T12:00:00').getDay()]})</span><select aria-label="운동 종류" data-kind="${i}">${planKinds.map(k=>`<option ${p.kind===k?'selected':''}>${k}</option>`).join('')}</select><select aria-label="종목" data-sport="${i}">${types.map(t=>`<option ${p.sport===t?'selected':''}>${t}</option>`).join('')}</select><input aria-label="시간 분" type="number" min="0" max="600" data-minutes="${i}" value="${p.minutes}"></div>`:'' ).join('')}</div>`).join('');
- document.querySelectorAll('[data-kind]').forEach(el=>el.onchange=()=>{plan[+el.dataset.kind].kind=el.value});
- document.querySelectorAll('[data-sport]').forEach(el=>el.onchange=()=>{plan[+el.dataset.sport].sport=el.value});
- document.querySelectorAll('[data-minutes]').forEach(el=>el.onchange=()=>{plan[+el.dataset.minutes].minutes=Math.min(600,Math.max(0,Number(el.value)||0));el.value=plan[+el.dataset.minutes].minutes});
+ $('planOutput').innerHTML='<p class="plan-note">'+esc(reason)+(c.goal?' · 목표 메모 '+esc(c.goal):'')+' · '+esc(phase.name)+'<br>최근 훈련과 입력한 시간을 기준으로 만든 초안입니다.</p>'+
+ '<div class="phase-list">'+phaseRanges(c).map(p=>'<button class="textbtn" data-phase="'+p.start+'">'+esc(p.name)+' · '+(p.start+1)+'~'+p.end+'주</button>').join('')+'</div>'+
+ '<div class="calendar-toolbar"><button id="weekPrev" '+(activeWeek===0?'disabled':'')+'>‹</button><b>'+ (activeWeek+1)+' / '+count+'주</b><button id="weekNext" '+(activeWeek===count-1?'disabled':'')+'>›</button><label class="week-jump">주차 <input id="weekNumber" type="number" min="1" max="'+count+'" value="'+(activeWeek+1)+'"></label></div>'+
+ '<div class="plan-week"><h3>'+esc(weekPlan[0]?.date||'')+' ~ '+esc(weekPlan.at(-1)?.date||'')+' · '+esc(phase.name)+'</h3>'+
+ weekPlan.map((p,i)=>'<div class="plan-row"><span>'+esc(p.date.slice(5))+' ('+weekdays[new Date(p.date+'T12:00:00').getDay()]+')</span>'+
+ '<select aria-label="운동 종류" data-kind="'+i+'">'+planKinds.map(k=>'<option '+(p.kind===k?'selected':'')+'>'+k+'</option>').join('')+'</select>'+
+ '<select aria-label="종목" data-sport="'+i+'">'+types.map(t=>'<option '+(p.sport===t?'selected':'')+'>'+t+'</option>').join('')+'</select>'+
+ '<input aria-label="시간 분" type="number" min="0" max="600" data-minutes="'+i+'" value="'+p.minutes+'"></div>'+
+ '<details class="session-detail"><summary>세션 구성 보기</summary><p id="detail'+i+'">'+esc(sessionDetail(p))+'</p></details>').join('')+'</div>';
+ document.querySelectorAll('[data-phase]').forEach(el=>el.onclick=()=>{activeWeek=Number(el.dataset.phase);renderPlan()});
+ $('weekPrev').onclick=()=>{activeWeek--;renderPlan()};
+ $('weekNext').onclick=()=>{activeWeek++;renderPlan()};
+ $('weekNumber').onchange=e=>{activeWeek=clamp(Math.round(Number(e.target.value)||1)-1,0,count-1);renderPlan()};
+ function update(i,field,value){
+  const p=weekPlan[i];p[field]=value;
+  overrides[p.date]={...(overrides[p.date]||{}),[field]:value};
+  $('detail'+i).textContent=sessionDetail(p);
+ }
+ document.querySelectorAll('[data-kind]').forEach(el=>el.onchange=()=>update(+el.dataset.kind,'kind',el.value));
+ document.querySelectorAll('[data-sport]').forEach(el=>el.onchange=()=>update(+el.dataset.sport,'sport',el.value));
+ document.querySelectorAll('[data-minutes]').forEach(el=>el.onchange=()=>{el.value=clamp(Number(el.value)||0,0,600);update(+el.dataset.minutes,'minutes',Number(el.value))});
 }
-$('savePlan').onclick=()=>{try{localStorage.setItem('stride-plan',JSON.stringify({plan,reason:$('planOutput').dataset.reason}));toast('이 브라우저에 계획을 저장했습니다.')}catch{toast('브라우저에 저장하지 못했습니다.')}};
+$('savePlan').onclick=()=>{
+ if(!planConfig)return;
+ try{localStorage.setItem('stride-plan-v2',JSON.stringify({config:planConfig,overrides,week:activeWeek}));toast('이 브라우저에 계획을 저장했습니다.')}catch{toast('브라우저에 저장하지 못했습니다.')}
+};
 try{
- const saved=JSON.parse(localStorage.getItem('stride-plan')||'null');
- if(saved&&Array.isArray(saved.plan)&&saved.plan.length===28&&saved.plan.every(p=>typeof p.date==='string'&&planKinds.includes(p.kind)&&types.includes(p.sport))){
-  plan=saved.plan;$('planOutput').dataset.reason=saved.reason||'저장된 계획';renderPlan();$('savePlan').hidden=false;
+ const saved=JSON.parse(localStorage.getItem('stride-plan-v2')||'null');
+ if(saved&&saved.config&&/^\d{4}-\d{2}-\d{2}$/.test(saved.config.start)&&types.includes(saved.config.sport)&&Array.isArray(saved.config.days)&&weekCount(saved.config)>0){
+  planConfig=saved.config;overrides=saved.overrides||{};activeWeek=Number(saved.week)||0;
+  renderPlan();$('savePlan').hidden=false;
  }
 }catch{}
