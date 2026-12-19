@@ -11,7 +11,7 @@ let data={activities:[],metrics:[],races:[]},period='month',view='overview';
 let calendarDate=new Date(new Date().getFullYear(),new Date().getMonth(),1);
 function toast(s){$('toast').textContent=s;$('toast').style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').style.display='none',4500)}
 async function load(){data=await (await fetch('/api/dashboard')).json();render()}
-function navigate(v){view=v;['overview','activities','races'].forEach(k=>$(k).hidden=k!==v);document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.view===v));$('crumb').textContent={overview:'OVERVIEW',activities:'ACTIVITIES',races:'RACES'}[v];render()}
+function navigate(v){view=v;['overview','activities','races','analysis','planner'].forEach(k=>$(k).hidden=k!==v);document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.view===v));$('crumb').textContent={overview:'OVERVIEW',activities:'ACTIVITIES',races:'RACES',analysis:'ANALYSIS',planner:'PLANNER'}[v];render()}
 document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>navigate(b.dataset.view));
 $('all').onclick=()=>navigate('activities');
 function render(){
@@ -25,6 +25,8 @@ function render(){
  $('wellness').innerHTML=w.resting||w.steps!=null?`<span class="eyebrow teal">RECOVERY</span>${w.resting?`<span>안정시 심박수 <b>${fmt(w.resting)} bpm</b></span>`:''}${w.steps!=null?`<span>최근 걸음 수 <b>${fmt(w.steps)} 걸음</b></span>`:''}${w.date?`<span class="muted">${esc(w.date)} 기준</span>`:''}`:'';
  chart();trend();races();records();
  renderCalendar();
+ if(typeof renderAnalysis==='function') renderAnalysis();
+ if(typeof refreshPlanRaces==='function') refreshPlanRaces();
 }
 function chart(){
  $('legend').innerHTML=types.map((t,i)=>`<span><i style="background:${colors[i]}"></i>${t}</span>`).join('');

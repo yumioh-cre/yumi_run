@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stride — Garmin Training Dashboard</title><link rel="stylesheet" href="/style.css"></head>
-<body><aside><div class="brand"><span class="mark">S</span><div>STRIDE<small>TRAINING JOURNAL</small></div></div><div class="side-label">WORKSPACE</div><nav><button class="nav active" data-view="overview">◫ <span>대시보드</span></button><button class="nav" data-view="activities">≋ <span>운동 기록</span></button><button class="nav" data-view="races">⚑ <span>대회 일정</span></button></nav><div class="side-bottom"><span class="dot"></span> 개인 워크스페이스<small>Garmin Connect Personal</small></div></aside>
+<body><aside><div class="brand"><span class="mark">S</span><div>STRIDE<small>TRAINING JOURNAL</small></div></div><div class="side-label">WORKSPACE</div><nav><button class="nav active" data-view="overview">◫ <span>대시보드</span></button><button class="nav" data-view="activities">≋ <span>운동 기록</span></button><button class="nav" data-view="races">⚑ <span>대회 일정</span></button><button class="nav" data-view="analysis">◷ <span>체력 분석</span></button><button class="nav" data-view="planner">▦ <span>훈련 플래너</span></button></nav><div class="side-bottom"><span class="dot"></span> 개인 워크스페이스<small>Garmin Connect Personal</small></div></aside>
 <main><header><div class="eyebrow">TRAINING JOURNAL <span>/</span> <b id="crumb">OVERVIEW</b></div><button id="sync" class="primary">↻ &nbsp; Garmin 동기화</button></header>
 <section id="overview"><div class="intro"><div><div class="eyebrow teal">PERSONAL PERFORMANCE</div><h1>훈련 대시보드</h1><p>운동 기록과 체력의 흐름을 한눈에 확인하세요.</p></div><span id="source" class="badge"></span></div>
 <div class="metrics" id="metrics"></div>
@@ -9,6 +9,25 @@
 <div class="panel recent"><div class="panel-head"><div><div class="eyebrow teal">TRAINING CALENDAR</div><h2>최근 운동 달력</h2></div><button class="textbtn" id="all">전체 보기 →</button></div><div class="calendar-toolbar"><button id="prevMonth" aria-label="이전 달">‹</button><b id="calendarMonth"></b><button id="nextMonth" aria-label="다음 달">›</button><button id="currentMonth" class="textbtn">이번 달</button></div><div id="calendar"></div></div></section>
 <section id="activities" hidden><div class="intro"><div><div class="eyebrow teal">ACTIVITY LOG</div><h1>운동 기록</h1><p>종목과 기간별로 운동 누적을 살펴보세요.</p></div></div><div class="panel"><div class="filters"><select id="typeFilter"><option value="">전체 종목</option></select><input type="month" id="monthFilter"><button class="textbtn" id="clear">기간 초기화</button></div><div id="totals"></div><div id="activityList"></div></div></section>
 <section id="races" hidden><div class="intro"><div><div class="eyebrow teal">RACE CALENDAR</div><h1>대회 일정</h1><p>목표 대회를 등록하고 남은 기간을 확인하세요.</p></div><button class="primary" id="add2">＋ 대회 등록</button></div><div class="panel" id="raceList"></div></section>
+<section id="analysis" hidden>
+<div class="intro"><div><div class="eyebrow teal">PERFORMANCE ANALYSIS</div><h1>체력 분석</h1><p>Garmin 기록에 포함된 훈련 지표를 살펴보세요.</p></div></div>
+<div class="panel"><div class="eyebrow teal">TRAINING LOAD</div><h2>최근 28일 활동별 부하</h2><p>Garmin 활동별 부하의 일별 합계입니다.</p><div id="loadTrend"></div></div>
+<div class="lower"><div class="panel"><h2>훈련 효과</h2><p>최근 활동의 유산소·무산소 효과</p><div id="effectList"></div></div><div class="panel"><h2>역치 기록</h2><p>기록에 포함된 역치 값만 표시합니다.</p><div id="thresholdList"></div></div></div>
+<div class="panel"><h2>회복 지표</h2><p>공개 설정에 따라 HRV와 수면 기록이 표시됩니다.</p><div id="recoveryList"></div></div>
+</section>
+<section id="planner" hidden>
+<div class="intro"><div><div class="eyebrow teal">TRAINING PLANNER</div><h1>훈련 플래너</h1><p>최근 운동량과 목표 대회에 맞춰 수정 가능한 주간 초안을 만드세요.</p></div></div>
+<div class="panel"><form id="planForm">
+<label>목표 대회<select id="planRace"><option value="">대회 없이 훈련</option></select></label>
+<label>목표 종목<select id="planType"></select></label>
+<label>목표 기록 메모(선택)<input id="planGoal" maxlength="60" placeholder="예: 하프 1시간 50분"></label>
+<fieldset><legend>훈련 가능한 요일</legend><div id="planDays" class="plan-days"></div></fieldset>
+<label>주간 훈련 시간(분)<input id="planMinutes" type="number" min="20" max="1200" required></label>
+<label>현재 컨디션<select id="planCondition"><option value="normal">보통</option><option value="tired">피로함</option><option value="pain">통증 또는 부상 의심</option></select></label>
+<button class="primary" type="submit">4주 계획 제안</button>
+</form></div>
+<div class="panel plan-result"><div class="panel-head"><h2>제안된 계획</h2><button id="savePlan" class="textbtn" hidden>이 브라우저에 저장</button></div><div id="planOutput" class="empty">조건을 입력하고 계획을 제안받으세요.</div></div>
+</section>
 <footer>STRIDE · Personal training journal</footer></main>
 <dialog id="dialog"><form id="raceForm"><h2>대회 등록</h2><label>대회 이름<input name="name" required maxlength="100" placeholder="예: 서울 마라톤"></label><label>대회 날짜<input name="date" type="date" required></label><label>종목<select name="type"></select></label><div class="actions"><button type="button" id="cancel">취소</button><button class="primary">저장</button></div></form></dialog><div id="toast" role="status"></div>
-<script src="/app.js"></script></body></html>
+<script src="/app.js"></script><script src="/planner.js"></script></body></html>
