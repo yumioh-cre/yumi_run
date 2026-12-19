@@ -16,7 +16,7 @@
 <div class="panel"><h2>회복 지표</h2><p>공개 설정에 따라 HRV와 수면 기록이 표시됩니다.</p><div id="recoveryList"></div></div>
 </section>
 <section id="planner" hidden>
-<div class="intro"><div><div class="eyebrow teal">TRAINING PLANNER</div><h1>훈련 플래너</h1><p>최근 운동량과 목표 대회에 맞춰 수정 가능한 주간 초안을 만드세요.</p></div></div>
+<div class="intro"><div><div class="eyebrow teal">TRAINING PLANNER</div><h1>훈련 플래너</h1><p>목표 대회일까지의 훈련 단계와 주간 세션을 확인하고 수정하세요</p></div></div>
 <div class="panel"><form id="planForm">
 <label>목표 대회<select id="planRace"><option value="">대회 없이 훈련</option></select></label>
 <label>목표 종목<select id="planType"></select></label>
@@ -24,7 +24,7 @@
 <fieldset><legend>훈련 가능한 요일</legend><div id="planDays" class="plan-days"></div></fieldset>
 <label>주간 훈련 시간(분)<input id="planMinutes" type="number" min="20" max="1200" required></label>
 <label>현재 컨디션<select id="planCondition"><option value="normal">보통</option><option value="tired">피로함</option><option value="pain">통증 또는 부상 의심</option></select></label>
-<button class="primary" type="submit">4주 계획 제안</button>
+<button class="primary" type="submit">훈련 계획 제안</button>
 </form></div>
 <div class="panel plan-result"><div class="panel-head"><h2>제안된 계획</h2><button id="savePlan" class="textbtn" hidden>이 브라우저에 저장</button></div><div id="planOutput" class="empty">조건을 입력하고 계획을 제안받으세요.</div></div>
 </section>
